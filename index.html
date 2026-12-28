@@ -3509,6 +3509,7 @@
         const key = `${workspace.preferences.activeLawId}:${i}`;
         return `<details ${summaryOpen.has(key) ? 'open' : ''} ontoggle="this.open ? summaryOpen.add('${escapeHtml(key)}') : summaryOpen.delete('${escapeHtml(key)}')">
           <summary class="cursor-pointer py-2 text-indigo-500">
+            <span class="float-right ml-3 text-[11px] text-slate-400 dark:text-slate-500">${escapeHtml(e.startIdx === e.endIdx ? arts[e.startIdx].number : `${arts[e.startIdx].number} a ${tocShortNumber(arts[e.endIdx].number)}`)}</span>
             <button type="button" onclick="event.preventDefault(); openSummaryEntry(${i})" class="text-left text-sm font-semibold text-slate-800 dark:text-slate-100 hover:text-indigo-500 hover:underline">${escapeHtml(e.label)}</button>
           </summary>
           <div class="pl-4 border-l border-slate-200 dark:border-slate-800">${chips(e.startIdx, ownEnd)}${children.map(draw).join('')}</div>
