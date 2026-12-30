@@ -110,6 +110,12 @@
       animation: jumpPulse 1.1s ease-out 2;
     }
   </style>
+<style>
+    .law-cite{color:#2563eb;text-decoration:underline;cursor:help}
+    .dark .law-cite{color:#93c5fd}
+    #citeBox{position:fixed;z-index:70;width:min(300px,calc(100vw - 16px));max-height:45vh;overflow:auto;padding:12px 14px;border:2px solid #4f46e5;border-radius:16px;background:#fff;color:#1e293b;font-size:13px;line-height:1.45;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+    #citeBox button{margin-top:8px;font-size:11px;color:#4f46e5;text-decoration:underline}
+  </style>
 </head>
 
 <body class="bg-[#f8f9fb] text-slate-800 dark:bg-[#0b1120] dark:text-slate-100 transition-colors duration-200 overflow-x-hidden min-h-screen">
@@ -2138,6 +2144,7 @@
         }
         const data = snap.data();
         workspace.preferences = {
+          citeNotes: data.preferences?.citeNotes || {},
           viewMode: data.preferences?.viewMode === 'summary' ? 'summary' : 'full',
           darkMode: data.preferences?.darkMode !== undefined ? Boolean(data.preferences.darkMode) : true,
           fontSize: Number(data.preferences?.fontSize) || 16,
@@ -3174,6 +3181,122 @@
       }
     }
 
+    // ----- Citações com caixa explicativa -----
+    const KNOWN_LAWS = {
+      '13303': 'Estatuto jurídico da empresa pública, da sociedade de economia mista e de suas subsidiárias.',
+      '14133': 'Lei de Licitações e Contratos Administrativos.', '8666': 'Antiga Lei de Licitações e Contratos (revogada).',
+      '13709': 'Lei Geral de Proteção de Dados Pessoais (LGPD).', '8112': 'Regime jurídico dos servidores públicos civis da União.',
+      '8429': 'Lei de Improbidade Administrativa.', '9784': 'Processo administrativo na Administração Pública Federal.',
+      '12527': 'Lei de Acesso à Informação.', '10406': 'Código Civil.', '13105': 'Código de Processo Civil.',
+      '8078': 'Código de Defesa do Consumidor.', '8069': 'Estatuto da Criança e do Adolescente.', '12846': 'Lei Anticorrupção.',
+      '9099': 'Juizados Especiais Cíveis e Criminais.', '11340': 'Lei Maria da Penha.', '101': 'Lei de Responsabilidade Fiscal.',
+      '123': 'Estatuto da Microempresa e da Empresa de Pequeno Porte.', '2848': 'Código Penal.', '3689': 'Código de Processo Penal.',
+      '5452': 'Consolidação das Leis do Trabalho (CLT).', '5172': 'Código Tributário Nacional.', '4320': 'Normas de direito financeiro e orçamentos públicos.'
+    };
+    const NAMED = { 'constituição': 'cf', 'código penal': '2848', 'código civil': '10406', 'código de processo civil': '13105', 'código de processo penal': '3689', 'código tributário nacional': '5172', 'consolidação das leis do trabalho': '5452' };
+    const LAW_RE = String.raw`(?:Lei Complementar|Decreto-Lei|Lei|Decreto)\s+(?:n[ºo°.]*\s*)?\d[\d.]*(?:\s*,?\s*de\s+\d{1,2}º?\s+de\s+[a-zç]+\s+de\s+\d{4})?|Constituição(?: Federal)?|Código (?:de Processo Civil|de Processo Penal|Penal|Civil|Tributário Nacional)|Consolidação das Leis do Trabalho`;
+    const CITE_RE = new RegExp(String.raw`\b[Aa]rt(?:s?\.|igos?)\s*(\d+(?:\.\d+)*)(?:\s*[ºo°](?![a-z]))?(-[A-Z])?(?:(?:,\s*(?:§\s*\d+[ºo°]?|caput|inciso\s+[IVXLC]+))*\s*,?\s+d[ao]\s+(${LAW_RE}))?|(${LAW_RE})`, 'g');
+
+    const artKey = (n, suf) => String(n).replace(/\./g, '') + (suf || '').toUpperCase();
+    function lawKey(name) {
+      if (!name) return '';
+      const num = name.match(/^(?:Lei|Decreto)[^\d]*(\d[\d.]*)/);
+      if (num) return num[1].replace(/\./g, '');
+      return NAMED[name.toLowerCase().replace(' federal', '')] || '';
+    }
+    function findLibraryLaw(key) {
+      return workspace.lawIndex.find(l => {
+        const t = `${l.shortName || ''} ${l.title || ''}`;
+        if (key === 'cf') return /constituição/i.test(t);
+        return t.replace(/\./g, '').split(/[^\dA-Za-z]+/).includes(key);
+      });
+    }
+
+    function decorateCitations(html, ownNumber) {
+      const root = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html').body.firstElementChild;
+      const own = String(ownNumber || '').match(/(\d[\d.]*)\s*[ºo°]?(-[A-Z])?/);
+      const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      nodes.forEach(node => {
+        const text = node.textContent;
+        const frag = root.ownerDocument.createDocumentFragment();
+        let last = 0;
+        for (const m of text.matchAll(CITE_RE)) {
+          const [full, num, suf, artLaw, soloLaw] = m;
+          const law = lawKey(artLaw || soloLaw);
+          const art = num ? artKey(num.replace(/\.$/, ''), suf) : '';
+          if (/[“"]\s*$/.test(text.slice(0, m.index))) continue;
+          if (art && !artLaw && own && art === artKey(own[1], own[2])) continue;
+          if (!art && !law) continue;
+          const span = root.ownerDocument.createElement('span');
+          span.className = 'law-cite';
+          span.dataset.art = art;
+          span.dataset.law = law;
+          span.textContent = full;
+          frag.append(text.slice(last, m.index), span);
+          last = m.index + full.length;
+        }
+        if (last) { frag.append(text.slice(last)); node.replaceWith(frag); }
+      });
+      return root.innerHTML;
+    }
+
+    function citationInfo(art, law) {
+      const current = workspace.preferences.activeLawId;
+      const lib = law ? findLibraryLaw(law) : null;
+      if (art && (!law || lib?.id === current)) {
+        const found = activeLawDoc?.articles.find(a => {
+          const m = String(a.number).match(/(\d[\d.]*)\s*[ºo°]?(-[A-Z])?/);
+          return m && artKey(m[1], m[2]) === art;
+        });
+        if (!found) return 'Artigo não encontrado nesta lei.';
+        const t = stripHtmlToText(found.html).trim();
+        return t.length > 320 ? t.slice(0, 320).trim() + '…' : t;
+      }
+      const desc = lib ? [lib.title, lib.subtitle].filter(Boolean).join(': ') : (law === 'cf' ? 'Constituição da República Federativa do Brasil.' : KNOWN_LAWS[law]);
+      return desc || 'Ainda não há descrição para esta citação. Use "Editar explicação" para escrever a sua.';
+    }
+
+    let citeTimer = null;
+    const hideCiteBox = () => { citeTimer = setTimeout(() => document.getElementById('citeBox')?.remove(), 200); };
+    function showCiteBox(el) {
+      clearTimeout(citeTimer);
+      document.getElementById('citeBox')?.remove();
+      const { art, law } = el.dataset;
+      const key = `${law || workspace.preferences.activeLawId}|${art}`;
+      const box = document.createElement('div');
+      box.id = 'citeBox';
+      const p = document.createElement('p');
+      p.textContent = workspace.preferences.citeNotes?.[key] || citationInfo(art, law);
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.textContent = 'Editar explicação';
+      edit.onclick = () => {
+        const value = prompt('Sua explicação (deixe vazio para voltar à automática):', workspace.preferences.citeNotes?.[key] || '');
+        if (value === null) return;
+        const notes = { ...workspace.preferences.citeNotes };
+        if (value.trim()) notes[key] = value.trim(); else delete notes[key];
+        workspace.preferences.citeNotes = notes;
+        scheduleSaveWorkspace();
+        showCiteBox(el);
+      };
+      box.append(p, edit);
+      box.onmouseenter = () => clearTimeout(citeTimer);
+      box.onmouseleave = hideCiteBox;
+      document.body.appendChild(box);
+      const r = el.getBoundingClientRect();
+      box.style.left = Math.max(8, Math.min(r.left, window.innerWidth - box.offsetWidth - 8)) + 'px';
+      box.style.top = (r.top > box.offsetHeight + 12 ? r.top - box.offsetHeight - 8 : r.bottom + 8) + 'px';
+    }
+    document.addEventListener('mouseover', e => { const c = e.target.closest?.('.law-cite'); if (c) showCiteBox(c); });
+    document.addEventListener('mouseout', e => { if (e.target.closest?.('.law-cite')) hideCiteBox(); });
+    document.addEventListener('click', e => {
+      const c = e.target.closest?.('.law-cite');
+      if (c) showCiteBox(c); else if (!e.target.closest?.('#citeBox')) document.getElementById('citeBox')?.remove();
+    });
+    window.addEventListener('scroll', () => document.getElementById('citeBox')?.remove(), true);
+
     function renderArticleCardHtml(art) {
       const isEditing = editingArticleId === art.id;
       const isNoteOpen = openNotes.has(art.id);
@@ -3347,7 +3470,7 @@
             class="article-body ${fontCls} text-slate-800 dark:text-slate-100 ${isEditing ? '' : 'pr-8'}"
             style="font-size: ${workspace.preferences.fontSize}px"
             ${isEditing ? `contenteditable="true" spellcheck="false" oninput="handleArticleBodyInput('${art.id}')"` : ''}>
-            ${art.html}
+            ${isEditing ? art.html : decorateCitations(art.html, art.number)}
           </div>
 
           <!-- Rodapé do cartão com os 3 botões do esboço -->
