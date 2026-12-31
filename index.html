@@ -122,7 +122,7 @@
 
   <!-- Contêiner principal (permanece vazio até a autenticação verificada pelo Firebase Auth) -->
   <div id="root"></div>
-  <div aria-label="Versão do aplicativo" style="position:fixed;right:6px;bottom:calc(3px + env(safe-area-inset-bottom,0px));z-index:80;pointer-events:none;font-size:10px;line-height:1;padding:3px 6px;border-radius:999px;background:rgba(100,116,139,.15);color:rgba(100,116,139,.85)">v2.1</div>
+  <div aria-label="Versão do aplicativo" style="position:fixed;right:6px;bottom:calc(3px + env(safe-area-inset-bottom,0px));z-index:80;pointer-events:none;font-size:10px;line-height:1;padding:3px 6px;border-radius:999px;background:rgba(100,116,139,.15);color:rgba(100,116,139,.85)">v2.2</div>
 
   <!-- Contêiner global de notificações Toast -->
   <div id="toastContainer" class="fixed bottom-4 right-4 z-[70] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
@@ -1601,6 +1601,7 @@
     }
 
     async function saveFullLawToFirestore(uid, lawObj, onProgress = null) {
+      citeCache.delete(lawObj.id);
       const compactArts = (lawObj.articles || []).map(compactArticle);
       const totalBytes = utf8ByteLength(JSON.stringify(compactArts));
       const needsChunking = totalBytes > CHUNK_TARGET_BYTES;
@@ -3195,8 +3196,19 @@
     };
     const NAMED = { 'constituição': 'cf', 'código penal': '2848', 'código civil': '10406', 'código de processo civil': '13105', 'código de processo penal': '3689', 'código tributário nacional': '5172', 'consolidação das leis do trabalho': '5452' };
     const LAW_RE = String.raw`(?:Lei Complementar|Decreto-Lei|Lei|Decreto)\s+(?:n[ºo°.]*\s*)?\d[\d.]*(?:\s*,?\s*de\s+\d{1,2}º?\s+de\s+[a-zç]+\s+de\s+\d{4})?|Constituição(?: Federal)?|Código (?:de Processo Civil|de Processo Penal|Penal|Civil|Tributário Nacional)|Consolidação das Leis do Trabalho`;
-    const CITE_RE = new RegExp(String.raw`\b[Aa]rt(?:s?\.|igos?)\s*(\d+(?:\.\d+)*)(?:\s*[ºo°](?![a-z]))?(-[A-Z])?(?:(?:,\s*(?:§\s*\d+[ºo°]?|caput|inciso\s+[IVXLC]+))*\s*,?\s+d[ao]\s+(${LAW_RE}))?|(${LAW_RE})`, 'g');
+    const NUM = String.raw`\d+(?:\.\d+)*(?:\s*[ºo°](?![a-zA-Z]))?(?:-[A-Z])?`;
+    const DETAIL = String.raw`(?:\s*,?\s*(?:§§?\s*\d+[ºo°]?(?:-[A-Z])?|caput|parágrafo único|incisos?\s+[IVXLC]+|alíneas?\s+["“]?[a-z]["”]?))*`;
+    const CITE_RE = new RegExp(String.raw`\b[Aa]rt(?:s?\.|igos?)\s*(${NUM}(?:(?:\s*,\s*|\s+e\s+|\s+a\s+|\s+ao\s+)${NUM})*)${DETAIL}(?:\s*,?\s+(?:d[ao]s?\s+(${LAW_RE}|(?:referid|mencionad|citad|mesm)[ao]\s+(?:Lei|Decreto|Código))|(?:dest[ea]|nest[ea])\s+(?:Lei|Código|Decreto|Constituição)))?|(${LAW_RE})`, 'g');
 
+    function parseArts(list) {
+      let out = '';
+      for (const part of list.split(/(\s*,\s*|\s+e\s+|\s+ao?\s+)/)) {
+        if (/^\s+ao?\s+$/.test(part)) out += '..';
+        else if (/\d/.test(part)) { const m = part.match(/([\d.]+)\s*[ºo°]?(-[A-Z])?/); out += artKey(m[1], m[2]); }
+        else if (part) out += ',';
+      }
+      return out;
+    }
     const artKey = (n, suf) => String(n).replace(/\./g, '') + (suf || '').toUpperCase();
     function lawKey(name) {
       if (!name) return '';
@@ -3223,9 +3235,9 @@
         const frag = root.ownerDocument.createDocumentFragment();
         let last = 0;
         for (const m of text.matchAll(CITE_RE)) {
-          const [full, num, suf, artLaw, soloLaw] = m;
-          const law = lawKey(artLaw || soloLaw);
-          const art = num ? artKey(num.replace(/\.$/, ''), suf) : '';
+          const [full, list, artLaw, soloLaw] = m;
+          const law = /^(referid|mencionad|citad|mesm)/.test(artLaw || '') ? '?' : lawKey(artLaw || soloLaw);
+          const art = list ? parseArts(list) : '';
           if (/[“"]\s*$/.test(text.slice(0, m.index))) continue;
           if (art && !artLaw && own && art === artKey(own[1], own[2])) continue;
           if (!art && !law) continue;
@@ -3242,20 +3254,57 @@
       return root.innerHTML;
     }
 
-    function citationInfo(art, law) {
+    const citeCache = new Map();
+
+    function excerpt(html, max) {
+      const t = String(html || '').replace(/<br\s*\/?>|<\/(p|div|li|h\d)>/gi, '$&\n');
+      const div = document.createElement('div');
+      div.innerHTML = t;
+      const text = div.textContent.replace(/[ \t\u00a0]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+      return text.length > max ? text.slice(0, max).trim() + '…' : text;
+    }
+
+    function pickArticles(articles, spec) {
+      const found = [];
+      const seen = new Set();
+      for (const item of spec.split(',')) {
+        const [from, to] = item.split('..');
+        for (const a of articles) {
+          const m = String(a.number).match(/(\d[\d.]*)\s*[ºo°]?(-[A-Z])?/);
+          if (!m) continue;
+          const key = artKey(m[1], m[2]);
+          const n = parseInt(key, 10);
+          const hit = to ? n >= parseInt(from, 10) && n <= parseInt(to, 10) : key === from;
+          if (hit && !seen.has(key)) { seen.add(key); found.push(a); }
+        }
+      }
+      return found;
+    }
+
+    async function citationInfo(art, law) {
+      if (law === '?') return 'O texto remete a uma lei mencionada antes ("referida" ou "mesma" lei). Não consigo identificar com segurança qual é.';
       const current = workspace.preferences.activeLawId;
       const lib = law ? findLibraryLaw(law) : null;
-      if (art && (!law || lib?.id === current)) {
-        const found = activeLawDoc?.articles.find(a => {
-          const m = String(a.number).match(/(\d[\d.]*)\s*[ºo°]?(-[A-Z])?/);
-          return m && artKey(m[1], m[2]) === art;
-        });
-        if (!found) return 'Artigo não encontrado nesta lei.';
-        const t = stripHtmlToText(found.html).trim();
-        return t.length > 320 ? t.slice(0, 320).trim() + '…' : t;
-      }
       const desc = lib ? [lib.title, lib.subtitle].filter(Boolean).join(': ') : (law === 'cf' ? 'Constituição da República Federativa do Brasil.' : KNOWN_LAWS[law]);
-      return desc || 'Ainda não há descrição para esta citação. Use "Editar explicação" para escrever a sua.';
+      const fallback = desc || 'Ainda não há descrição para esta citação. Use "Editar explicação" para escrever a sua.';
+      if (!art) return fallback;
+
+      let source = null;
+      if (!law || lib?.id === current) source = activeLawDoc;
+      else if (lib) {
+        source = citeCache.get(lib.id);
+        if (!source && currentUser) {
+          source = await loadLawFromFirestore(currentUser.uid, lib.id);
+          if (source) citeCache.set(lib.id, source);
+        }
+      }
+      if (!source) return `${fallback}\n\nPara ver o texto do artigo, cadastre esta lei no app.`;
+
+      const found = pickArticles(source.articles, art);
+      if (!found.length) return `${desc ? desc + '\n\n' : ''}Artigo não encontrado no texto cadastrado.`;
+      const max = found.length > 1 ? 180 : 600;
+      const body = found.slice(0, 10).map(a => excerpt(a.html, max)).join('\n\n');
+      return (source === activeLawDoc ? '' : `${source.shortName}\n\n`) + body + (found.length > 10 ? `\n\n(mais ${found.length - 10} artigos)` : '');
     }
 
     let citeTimer = null;
@@ -3268,7 +3317,9 @@
       const box = document.createElement('div');
       box.id = 'citeBox';
       const p = document.createElement('p');
-      p.textContent = workspace.preferences.citeNotes?.[key] || citationInfo(art, law);
+      const note = workspace.preferences.citeNotes?.[key];
+      p.textContent = note || 'Carregando…';
+      p.style.whiteSpace = 'pre-line';
       const edit = document.createElement('button');
       edit.type = 'button';
       edit.textContent = 'Editar explicação';
@@ -3285,9 +3336,15 @@
       box.onmouseenter = () => clearTimeout(citeTimer);
       box.onmouseleave = hideCiteBox;
       document.body.appendChild(box);
-      const r = el.getBoundingClientRect();
-      box.style.left = Math.max(8, Math.min(r.left, window.innerWidth - box.offsetWidth - 8)) + 'px';
-      box.style.top = (r.top > box.offsetHeight + 12 ? r.top - box.offsetHeight - 8 : r.bottom + 8) + 'px';
+      const place = () => {
+        const r = el.getBoundingClientRect();
+        box.style.left = Math.max(8, Math.min(r.left, window.innerWidth - box.offsetWidth - 8)) + 'px';
+        box.style.top = Math.max(8, r.top > box.offsetHeight + 12 ? r.top - box.offsetHeight - 8 : Math.min(r.bottom + 8, window.innerHeight - box.offsetHeight - 8)) + 'px';
+      };
+      place();
+      if (!note) citationInfo(art, law)
+        .catch(() => 'Não foi possível carregar o texto agora. Tente de novo.')
+        .then(text => { if (box.isConnected) { p.textContent = text; place(); } });
     }
     document.addEventListener('mouseover', e => { const c = e.target.closest?.('.law-cite'); if (c) showCiteBox(c); });
     document.addEventListener('mouseout', e => { if (e.target.closest?.('.law-cite')) hideCiteBox(); });
@@ -3295,7 +3352,7 @@
       const c = e.target.closest?.('.law-cite');
       if (c) showCiteBox(c); else if (!e.target.closest?.('#citeBox')) document.getElementById('citeBox')?.remove();
     });
-    window.addEventListener('scroll', () => document.getElementById('citeBox')?.remove(), true);
+    window.addEventListener('scroll', e => { if (e.target.id !== 'citeBox') document.getElementById('citeBox')?.remove(); }, true);
 
     function renderArticleCardHtml(art) {
       const isEditing = editingArticleId === art.id;
