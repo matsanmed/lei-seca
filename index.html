@@ -129,7 +129,7 @@
 
   <!-- Contêiner principal (permanece vazio até a autenticação verificada pelo Firebase Auth) -->
   <div id="root"></div>
-  <div aria-label="Versão do aplicativo" style="position:fixed;right:6px;bottom:calc(3px + env(safe-area-inset-bottom,0px));z-index:80;pointer-events:none;font-size:10px;line-height:1;padding:3px 6px;border-radius:999px;background:rgba(100,116,139,.15);color:rgba(100,116,139,.85)">v2.3</div>
+  <div aria-label="Versão do aplicativo" style="position:fixed;right:6px;bottom:calc(3px + env(safe-area-inset-bottom,0px));z-index:80;pointer-events:none;font-size:10px;line-height:1;padding:3px 6px;border-radius:999px;background:rgba(100,116,139,.15);color:rgba(100,116,139,.85)">v2.5</div>
 
   <!-- Contêiner global de notificações Toast -->
   <div id="toastContainer" class="fixed bottom-4 right-4 z-[70] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
@@ -3201,7 +3201,7 @@
       '8429': 'Lei de Improbidade Administrativa.', '9784': 'Processo administrativo na Administração Pública Federal.',
       '12527': 'Lei de Acesso à Informação.', '10406': 'Código Civil.', '13105': 'Código de Processo Civil.',
       '8078': 'Código de Defesa do Consumidor.', '8069': 'Estatuto da Criança e do Adolescente.', '12846': 'Lei Anticorrupção.',
-      '9099': 'Juizados Especiais Cíveis e Criminais.', '11340': 'Lei Maria da Penha.', '101': 'Lei de Responsabilidade Fiscal.',
+      '9099': 'Juizados Especiais Cíveis e Criminais.', '11340': 'Lei Maria da Penha.', '101': 'Lei de Responsabilidade Fiscal.', '8212': 'Organização da Seguridade Social e Plano de Custeio.',
       '123': 'Estatuto da Microempresa e da Empresa de Pequeno Porte.', '2848': 'Código Penal.', '3689': 'Código de Processo Penal.',
       '5452': 'Consolidação das Leis do Trabalho (CLT).', '5172': 'Código Tributário Nacional.', '4320': 'Normas de direito financeiro e orçamentos públicos.'
     };
@@ -3355,7 +3355,7 @@
       place();
       if (!note) loadAiNotes(workspace.preferences.activeLawId)
         .catch(() => ({}))
-        .then(ai => ai[`${law}|${art}`] ? `${ai[`${law}|${art}`]}\n\n(gerado por IA, confira)` : citationInfo(art, law))
+        .then(ai => ai[`${law}|${art}`] ? `${ai[`${law}|${art}`]}\n\n(gerado por IA, confira)` : citationInfo(art, law).then(t => law === '?' ? t : `${t}\n\n(Sem explicação da IA ainda: use "Copiar pedido para a IA".)`))
         .catch(() => 'Não foi possível carregar o texto agora. Tente de novo.')
         .then(text => { if (box.isConnected) { p.textContent = text; place(); } });
     }
@@ -3417,13 +3417,13 @@
         }
         if (!pending.size) { showToast('Todas as citações desta lei já têm explicação.', 'success'); return; }
 
-        const batch = [...pending.values()].slice(0, 25);
+        const batch = [...pending.values()];
         const items = [];
         for (const c of batch) {
           let cited = '';
           if (c.target) {
             const info = await citationInfo(c.target, c.law);
-            if (!/não encontrado|cadastre esta lei/i.test(info)) cited = info.slice(0, 700);
+            if (!/não encontrado|cadastre esta lei/i.test(info)) cited = info.slice(0, 400);
           }
           items.push({ chave: c.key, citacao: c.citacao, contexto: c.contexto, ...(cited ? { texto_citado: cited } : {}) });
         }
@@ -3432,7 +3432,7 @@ Para cada item, diga em no máximo 2 frases curtas, em português, do que trata 
 Responda SOMENTE com um objeto JSON, sem comentários, em que cada nome é a "chave" do item (copiada exatamente) e o valor é a explicação.
 
 ${JSON.stringify(items, null, 1)}`;
-        citationModal('Pedido para a IA', `Este pedido tem ${batch.length} de ${pending.size} citações sem explicação. Copie, cole no Gemini e depois use "Colar explicações".`, prompt, 'Copiar', async (area, status) => {
+        citationModal('Pedido para a IA', `Este pedido leva as ${batch.length} citações sem explicação. Copie, cole no Gemini e depois use "Colar explicações".`, prompt, 'Copiar', async (area, status) => {
           try { await navigator.clipboard.writeText(area.value); status.textContent = 'Copiado!'; }
           catch { area.select(); status.textContent = 'Selecionado: copie com Ctrl+C ou pelo menu.'; }
         });
@@ -3448,7 +3448,12 @@ ${JSON.stringify(items, null, 1)}`;
       citationModal('Colar explicações', `Cole a resposta da IA para a lei "${activeLawDoc.shortName}".`, '', 'Salvar', async (area, status) => {
         let data;
         try { data = JSON.parse(area.value.slice(area.value.indexOf('{'), area.value.lastIndexOf('}') + 1)); }
-        catch { status.textContent = 'Não entendi a resposta. Copie tudo, da chave { até a chave }.'; return; }
+        catch {
+          data = {};
+          for (const m of area.value.matchAll(/"(\w*\|[\w.,-]*)"\s*:\s*("(?:[^"\\]|\\.)*")/g)) {
+            try { data[m[1]] = JSON.parse(m[2]); } catch { /* par incompleto */ }
+          }
+        }
         const valid = Object.entries(data).filter(([k, v]) => /^[\w]*\|[\w.,-]*$/.test(k) && typeof v === 'string' && v.trim());
         if (!valid.length) { status.textContent = 'Nenhuma explicação reconhecida nessa resposta.'; return; }
         try {
@@ -3458,6 +3463,7 @@ ${JSON.stringify(items, null, 1)}`;
           aiCache.set(lawId, notes);
           document.getElementById('aiModal')?.remove();
           showToast(`${valid.length} explicações salvas.`, 'success');
+          copyAiRequest(); // mostra a próxima parte, se ainda faltar
         } catch (err) {
           console.error(err);
           status.textContent = 'Não foi possível salvar no Firebase. Tente de novo.';
