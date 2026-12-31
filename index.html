@@ -113,7 +113,7 @@
 <style>
     .law-cite{color:#2563eb;text-decoration:underline;cursor:help}
     .dark .law-cite{color:#93c5fd}
-    #citeBox{position:fixed;z-index:70;width:min(300px,calc(100vw - 16px));max-height:45vh;overflow:auto;padding:12px 14px;border:2px solid #4f46e5;border-radius:16px;background:#fff;color:#1e293b;font-size:13px;line-height:1.45;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+    #citeBox{position:fixed;z-index:70;width:min(420px,calc(100vw - 16px));max-height:60vh;overflow:auto;padding:12px 14px;border:2px solid #4f46e5;border-radius:16px;background:#fff;color:#1e293b;font-size:13px;line-height:1.45;box-shadow:0 10px 30px rgba(0,0,0,.25)}
     #citeBox button{margin-top:8px;font-size:11px;color:#4f46e5;text-decoration:underline}
     #aiModal{position:fixed;inset:0;z-index:75;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,23,42,.6)}
     #aiModal>div{width:min(560px,100%);padding:18px;border-radius:16px;background:#fff;color:#1e293b;font-size:13px}
@@ -129,7 +129,7 @@
 
   <!-- Contêiner principal (permanece vazio até a autenticação verificada pelo Firebase Auth) -->
   <div id="root"></div>
-  <div aria-label="Versão do aplicativo" style="position:fixed;right:6px;bottom:calc(3px + env(safe-area-inset-bottom,0px));z-index:80;pointer-events:none;font-size:10px;line-height:1;padding:3px 6px;border-radius:999px;background:rgba(100,116,139,.15);color:rgba(100,116,139,.85)">v2.7</div>
+  <div aria-label="Versão do aplicativo" style="position:fixed;right:6px;bottom:calc(3px + env(safe-area-inset-bottom,0px));z-index:80;pointer-events:none;font-size:10px;line-height:1;padding:3px 6px;border-radius:999px;background:rgba(100,116,139,.15);color:rgba(100,116,139,.85)">v2.8</div>
 
   <!-- Contêiner global de notificações Toast -->
   <div id="toastContainer" class="fixed bottom-4 right-4 z-[70] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
@@ -3239,15 +3239,63 @@
     const PRE_DETAIL = /((?:incisos?|alíneas?|§§?|parágrafos?|caput)(?![a-zà-ú])[^.;:()]{0,150}?)\s+d[oa]s?\s+$/i;
     const detailSuffix = det => det ? '_' + det.toLowerCase().replace(/§/g, 'par').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : '';
 
-    // devolve só os incisos do caput citados, quando dá para separar com segurança
+    // devolve só os incisos, alíneas e parágrafos citados, copiados do texto do artigo
     function pickIncisos(text, det) {
-      if (!/incisos?/i.test(det) || /§|parágrafo|alínea/i.test(det)) return '';
-      const romans = det.match(/\b[IVXL]+\b/g) || [];
-      const caput = text.split(/\n(?=§|Parágrafo)/)[0].split('\n');
-      return romans.map(r => caput.find(line => new RegExp(`^${r}\\s*[-–—]`).test(line))).filter(Boolean).join('\n');
+      const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+      const isPar = l => /^(§|Parágrafo)/i.test(l);
+      const isInc = l => /^[IVXL]+(-[A-Z])?\s*[-–—]/.test(l);
+      const block = (list, start, stop) => {
+        let i = -1;
+        list.forEach((l, n) => { if (start.test(l)) i = n; }); // a última ocorrência é a redação mais nova
+        if (i < 0) return null;
+        let j = i + 1;
+        while (j < list.length && !stop(list[j])) j++;
+        return list.slice(i, j);
+      };
+      const missing = [];
+      const pars = [...det.matchAll(/§§?\s*(\d+)/g)].map(m => m[1]);
+      if (/parágrafo único/i.test(det)) pars.push('único');
+      const parBlock = p => block(lines, p === 'único' ? /^Parágrafo único/i : new RegExp(`^§\\s*${p}(?!\\d)`), isPar);
+
+      const wanted = [];
+      let loose = [];
+      for (const m of det.matchAll(/\b([IVXL]+)\b|["“]([a-z])["”]|(alíneas?)\s+([a-z])(?![a-zà-ú])|(alíneas?)/g)) {
+        if (m[1]) {
+          wanted.push({ roman: m[1], letters: loose });
+          loose = [];
+        } else {
+          const letter = m[2] || m[4];
+          if (!letter) continue;
+          // "incisos VIII, alíneas a, b" liga ao inciso anterior; "alínea a do inciso VIII", ao seguinte
+          if (wanted.length && !/["”a-z]\s+d[oa]\s+inciso/i.test(det)) wanted[wanted.length - 1].letters.push(letter);
+          else loose.push(letter);
+        }
+      }
+
+      const out = [];
+      if (!wanted.length) {
+        if (!pars.length) return '';
+        pars.forEach(p => { const b = parBlock(p); b ? out.push(...b) : missing.push(`§ ${p}`); });
+      } else {
+        let scope = lines.slice(0, lines.findIndex(isPar) < 0 ? lines.length : lines.findIndex(isPar));
+        if (pars.length === 1) scope = parBlock(pars[0]) || [];
+        for (const { roman, letters } of wanted) {
+          const b = block(scope, new RegExp(`^${roman}\\s*[-–—]`), l => isInc(l) || isPar(l));
+          if (!b) { missing.push(`inciso ${roman}`); continue; }
+          if (!letters.length) { out.push(...b); continue; }
+          out.push(b[0]);
+          for (const letter of letters) {
+            const a = block(b, new RegExp(`^${letter}\\)`), l => /^[a-z]\)/.test(l));
+            a ? out.push(...a) : missing.push(`alínea ${letter} do inciso ${roman}`);
+          }
+        }
+      }
+      if (!out.length) return '';
+      return out.join('\n') + (missing.length ? `\n\n(Não encontrei no texto cadastrado: ${missing.join(', ')}.)` : '');
     }
 
-    function decorateCitations(html, ownNumber) {
+    
+function decorateCitations(html, ownNumber) {
       const root = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html').body.firstElementChild;
       const own = String(ownNumber || '').match(/(\d[\d.]*)\s*[ºo°]?(-[A-Z])?/);
       const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -3329,7 +3377,7 @@
 
       const found = pickArticles(source.articles, art);
       if (!found.length) return `${desc ? desc + '\n\n' : ''}Artigo não encontrado no texto cadastrado.`;
-      const max = limit || (found.length > 1 ? 180 : 600);
+      const max = limit || (found.length > 1 ? 180 : 20000);
       const body = found.slice(0, 10).map(a => excerpt(a.html, max)).join('\n\n');
       return (source === activeLawDoc ? '' : `${source.shortName}\n\n`) + body + (found.length > 10 ? `\n\n(mais ${found.length - 10} artigos)` : '');
     }
@@ -3374,11 +3422,12 @@
       if (!note) loadAiNotes(workspace.preferences.activeLawId)
         .catch(() => ({}))
         .then(async ai => {
+          const picked = det && law !== '?' && !art.includes(',') && !art.includes('..') ? pickIncisos(await citationInfo(art, law, 20000), det) : '';
+          if (picked) return picked;
           const saved = ai[`${law}|${art}${suffix}`];
           if (saved) return `${saved}\n\n(gerado por IA, confira)`;
           if (law === '?') return citationInfo(art, law);
-          const picked = det ? pickIncisos(await citationInfo(art, law, 20000), det) : '';
-          const base = picked || await citationInfo(art, law);
+          const base = await citationInfo(art, law);
           return `${base}\n\n(Sem explicação da IA ainda: use "Copiar pedido para a IA".)`;
         })
         .catch(() => 'Não foi possível carregar o texto agora. Tente de novo.')
@@ -3441,6 +3490,11 @@
             const at = Math.max(0, text.indexOf(el.textContent));
             pending.set(key, { key, target, law, det, externa, citacao: el.textContent, contexto: text.slice(Math.max(0, at - 150), at + el.textContent.length + 150) });
           });
+        }
+        if (!pending.size) { showToast('Todas as citações desta lei já têm explicação.', 'success'); return; }
+
+        for (const [key, c] of pending) {
+          if (c.det && c.target && !/,|\.\./.test(c.target) && pickIncisos(await citationInfo(c.target, c.law, 20000), c.det)) pending.delete(key);
         }
         if (!pending.size) { showToast('Todas as citações desta lei já têm explicação.', 'success'); return; }
 
