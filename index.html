@@ -129,7 +129,7 @@
 
   <!-- Contêiner principal (permanece vazio até a autenticação verificada pelo Firebase Auth) -->
   <div id="root"></div>
-  <div aria-label="Versão do aplicativo" style="position:fixed;right:6px;bottom:calc(3px + env(safe-area-inset-bottom,0px));z-index:80;pointer-events:none;font-size:10px;line-height:1;padding:3px 6px;border-radius:999px;background:rgba(100,116,139,.15);color:rgba(100,116,139,.85)">v2.9</div>
+  <div aria-label="Versão do aplicativo" style="position:fixed;right:6px;bottom:calc(3px + env(safe-area-inset-bottom,0px));z-index:80;pointer-events:none;font-size:10px;line-height:1;padding:3px 6px;border-radius:999px;background:rgba(100,116,139,.15);color:rgba(100,116,139,.85)">v2.10</div>
 
   <!-- Contêiner global de notificações Toast -->
   <div id="toastContainer" class="fixed bottom-4 right-4 z-[70] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
@@ -1388,8 +1388,6 @@
 
       const matchedExistingIds = new Set();
       const items = [];
-      const textos = {};
-        const textos = {};
       let unchangedCount = 0;
       let updatedCount = 0;
       let newCount = 0;
