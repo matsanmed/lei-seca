@@ -129,7 +129,7 @@
 
   <!-- Contêiner principal (permanece vazio até a autenticação verificada pelo Firebase Auth) -->
   <div id="root"></div>
-  <div aria-label="Versão do aplicativo" style="position:fixed;right:6px;bottom:calc(3px + env(safe-area-inset-bottom,0px));z-index:80;pointer-events:none;font-size:10px;line-height:1;padding:3px 6px;border-radius:999px;background:rgba(100,116,139,.15);color:rgba(100,116,139,.85)">v2.5</div>
+  <div aria-label="Versão do aplicativo" style="position:fixed;right:6px;bottom:calc(3px + env(safe-area-inset-bottom,0px));z-index:80;pointer-events:none;font-size:10px;line-height:1;padding:3px 6px;border-radius:999px;background:rgba(100,116,139,.15);color:rgba(100,116,139,.85)">v2.6</div>
 
   <!-- Contêiner global de notificações Toast -->
   <div id="toastContainer" class="fixed bottom-4 right-4 z-[70] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
@@ -3409,10 +3409,12 @@
           holder.querySelectorAll('.law-cite').forEach(el => {
             const { art: target, law } = el.dataset;
             const key = `${law}|${target}`;
-            if (law === '?' || pending.has(key) || done[key] || workspace.preferences.citeNotes?.[`${law || lawId}|${target}`]) return;
+            const externa = Boolean(law) && findLibraryLaw(law)?.id !== lawId;
+            const pronta = done[key] && (!externa || /^[^\n]{2,100}? [-–—] /.test(done[key]));
+            if (law === '?' || pending.has(key) || pronta || workspace.preferences.citeNotes?.[`${law || lawId}|${target}`]) return;
             const text = el.parentElement.textContent.replace(/\s+/g, ' ');
             const at = Math.max(0, text.indexOf(el.textContent));
-            pending.set(key, { key, target, law, citacao: el.textContent, contexto: text.slice(Math.max(0, at - 150), at + el.textContent.length + 150) });
+            pending.set(key, { key, target, law, externa, citacao: el.textContent, contexto: text.slice(Math.max(0, at - 150), at + el.textContent.length + 150) });
           });
         }
         if (!pending.size) { showToast('Todas as citações desta lei já têm explicação.', 'success'); return; }
@@ -3425,10 +3427,12 @@
             const info = await citationInfo(c.target, c.law);
             if (!/não encontrado|cadastre esta lei/i.test(info)) cited = info.slice(0, 400);
           }
-          items.push({ chave: c.key, citacao: c.citacao, contexto: c.contexto, ...(cited ? { texto_citado: cited } : {}) });
+          items.push({ chave: c.key, lei_externa: c.externa, citacao: c.citacao, contexto: c.contexto, ...(cited ? { texto_citado: cited } : {}) });
         }
         const prompt = `Você vai explicar citações encontradas na lei "${lawDoc.title}".
 Para cada item, diga em no máximo 2 frases curtas, em português, do que trata o artigo ou a lei citada. Use o "texto_citado" quando houver. Se não tiver certeza, responda "Não tenho certeza" e não invente.
+Quando "lei_externa" for true, a explicação DEVE seguir exatamente este padrão: "Nome ou apelido da lei - explicação necessária exigida pela citação". Exemplo: "Lei das Estatais - estatuto jurídico das empresas públicas e sociedades de economia mista, que não são abrangidas pela lei em estudo." Use o apelido consagrado; se não houver ou você não souber, use o número da lei (ex.: "Lei nº 8.212/1991"), sem inventar nome. Comece por esse nome mesmo quando não tiver certeza do conteúdo. A explicação deve dizer o que a citação significa neste contexto, não apenas que a lei é mencionada.
+Quando "lei_externa" for false, escreva só a explicação.
 Responda SOMENTE com um objeto JSON, sem comentários, em que cada nome é a "chave" do item (copiada exatamente) e o valor é a explicação.
 
 ${JSON.stringify(items, null, 1)}`;
