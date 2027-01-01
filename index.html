@@ -129,7 +129,7 @@
 
   <!-- Contêiner principal (permanece vazio até a autenticação verificada pelo Firebase Auth) -->
   <div id="root"></div>
-  <div aria-label="Versão do aplicativo" style="position:fixed;right:6px;bottom:calc(3px + env(safe-area-inset-bottom,0px));z-index:80;pointer-events:none;font-size:10px;line-height:1;padding:3px 6px;border-radius:999px;background:rgba(100,116,139,.15);color:rgba(100,116,139,.85)">v2.13</div>
+  <div aria-label="Versão do aplicativo" style="position:fixed;right:6px;bottom:calc(3px + env(safe-area-inset-bottom,0px));z-index:80;pointer-events:none;font-size:10px;line-height:1;padding:3px 6px;border-radius:999px;background:rgba(100,116,139,.15);color:rgba(100,116,139,.85)">v2.14</div>
 
   <!-- Contêiner global de notificações Toast -->
   <div id="toastContainer" class="fixed bottom-4 right-4 z-[70] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
@@ -3671,6 +3671,17 @@ ${source}`;
 // ----- Explicações da lei inteira -----
     const explainRef = (lawId, artId) => doc(db, 'artifacts', APP_ID, 'users', currentUser.uid, 'meta', `exp_${lawId}_${artId}`);
 
+    // revogado por inteiro: depois de tirar rótulos e observações entre parênteses, não sobra texto em vigor
+    function isRevoked(text) {
+      if (!/revogad/i.test(text)) return false;
+      return text.split('\n').every(line => {
+        const rest = line.replace(/\([^()]*\)/g, ' ').trim()
+          .replace(/^(Art\.?\s*[\d.]+\s*[ºo°]?(-[A-Z])?\.?|§\s*\d+\s*[ºo°]?(-[A-Z])?\.?|Parágrafo único\.?|[IVXL]+(-[A-Z])?\s*[-–—]|[a-z]\))\s*/i, '')
+          .replace(/^[\s.\-–—]+/, '').trim();
+        return !rest || /^revogad[oa]s?(\s+pel[oa]\b.*)?[\s.;]*$/i.test(rest);
+      });
+    }
+
     async function copyLawExplain() {
       const lawDoc = activeLawDoc, lawId = workspace.preferences.activeLawId;
       if (!lawDoc || !currentUser) return;
@@ -3679,13 +3690,13 @@ ${source}`;
         const batch = [];
         let size = 0, pending = 0;
         for (let i = 0; i < lawDoc.articles.length; i += 20) {
-          const group = lawDoc.articles.slice(i, i + 20);
+          const group = lawDoc.articles.slice(i, i + 40);
           const snaps = await Promise.all(group.map(a => getDoc(explainRef(lawId, a.id))));
           group.forEach((a, n) => {
-            if (snaps[n].exists()) return;
-            pending++;
             const text = excerpt(a.html, 100000);
-            if (batch.length < 20 && (!batch.length || size + text.length < 25000)) {
+            if (snaps[n].exists() || isRevoked(text)) return;
+            pending++;
+            if (batch.length < 40 && (!batch.length || size + text.length < 80000)) {
               size += text.length;
               batch.push(`@@${i + n}|${a.number}@@\n${text}`);
             }
